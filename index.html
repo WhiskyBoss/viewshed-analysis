@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>視域分析 Viewshed</title>
+<style>
+:root{--bg:#0e1620;--panel:#16222f;--panel2:#1c2c3d;--ink:#e8f0f6;--mut:#9db4c6;--acc:#37d67a;--acc2:#4db2ff;--warn:#ffb84d;--line:#2a3f55}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:18px 16px 6px;max-width:1180px;margin:0 auto}
+h1{margin:0;font-size:1.55rem;letter-spacing:.02em}
+h1 .en{color:var(--acc);font-size:1.05rem;font-weight:600}
+.sub{color:var(--mut);margin:6px 0 0;font-size:.94rem}
+main{max-width:1180px;margin:0 auto;padding:12px 16px 8px;display:grid;gap:14px}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1.55fr) minmax(300px,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h2{margin:0 0 10px;font-size:1.02rem}
+canvas{display:block;width:100%;height:auto;border-radius:10px;background:#0a1119;touch-action:none}
+#map{cursor:crosshair}
+.hint{color:var(--mut);font-size:.85rem;margin:8px 2px 0}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:.85rem;color:var(--mut);margin-top:10px}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+.ctl{margin:12px 0}
+.ctl label{display:flex;justify-content:space-between;font-size:.92rem;margin-bottom:4px}
+.ctl label b{color:var(--acc);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 14px;font-size:.92rem;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);color:#06280f;border-color:var(--acc);font-weight:700}
+button.on.blue{background:var(--acc2);color:#04263f;border-color:var(--acc2)}
+input[type=number]{width:92px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px}
+.chk{display:flex;gap:8px;align-items:center;font-size:.94rem;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--acc)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:10px 12px}
+.stat .k{color:var(--mut);font-size:.8rem}
+.stat .v{font-size:1.28rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .v small{font-size:.8rem;color:var(--mut);font-weight:400}
+#status{color:var(--warn);font-size:.88rem;min-height:1.3em;margin:6px 2px 0}
+.notes{font-size:.9rem;color:var(--mut)}
+.notes li{margin:4px 0}
+footer{max-width:1180px;margin:0 auto;padding:10px 16px 30px;color:var(--mut);font-size:.83rem;border-top:1px solid var(--line)}
+.tag{display:inline-block;background:#3a2c10;color:var(--warn);border:1px solid #6b521c;border-radius:999px;padding:1px 10px;font-size:.78rem;margin-left:8px;vertical-align:2px}
+</style>
+</head>
+<body>
+<header>
+<h1>視域分析 <span class="en">Viewshed Analysis</span><span class="tag">合成地形 DEM</span></h1>
+<p class="sub">在合成地形上放置觀測點，逐格以視線（line-of-sight）光線投射計算「看得到哪裡」：含地球曲率與大氣折射修正、觀測／目標高度、最大半徑、雙觀測點聯集／交集，以及任一方位角的地平線剖面。</p>
+</header>
+<main>
+<section class="card">
+<h2>地形與可視範圍</h2>
+<canvas id="map" width="768" height="768" aria-label="地形與視域圖"></canvas>
+<p class="hint">點按或拖曳地圖放置目前選取的觀測點。地圖範圍約 32 × 32 km（128 × 128 格，每格 250 m），地形為種子隨機產生的合成地形，非真實地表。</p>
+<div class="legend" id="legend">
+<span><i style="background:#37d67a"></i>A 可見</span>
+<span><i style="background:#4db2ff"></i>B 可見</span>
+<span><i style="background:#ffe14d"></i>A、B 皆可見</span>
+<span><i style="background:#5a6b57"></i>被地形遮蔽</span>
+<span><i style="background:#33404d"></i>超出最大半徑</span>
+</div>
+<div class="stats">
+<div class="stat"><div class="k">A 可視比例（半徑內）</div><div class="v" id="stPct">–</div></div>
+<div class="stat"><div class="k">A 可視面積</div><div class="v" id="stArea">–</div></div>
+<div class="stat"><div class="k">觀測點 A 地面高程</div><div class="v" id="stObsElev">–</div></div>
+<div class="stat"><div class="k">聯集 / 交集（啟用 B 時）</div><div class="v" id="stUnion">–</div></div>
+</div>
+<p id="status" role="status"></p>
+</section>
+<section>
+<div class="card">
+<h2>觀測參數</h2>
+<div class="row" role="group" aria-label="選擇觀測點">
+<button id="btnObsA" class="on" type="button">放置觀測點 A</button>
+<button id="btnObsB" class="blue" type="button">放置觀測點 B</button>
+<label class="chk"><input type="checkbox" id="chkB"> 啟用 B 並比較</label>
+</div>
+<div class="ctl"><label>觀測高度（離地）<b id="valObsH">15 m</b></label>
+<input type="range" id="rngObsH" min="0" max="120" step="1" value="15"></div>
+<div class="ctl"><label>目標高度（離地）<b id="valTgtH">2 m</b></label>
+<input type="range" id="rngTgtH" min="0" max="60" step="1" value="2"></div>
+<div class="ctl"><label>最大半徑<b id="valRadius">14 km</b></label>
+<input type="range" id="rngRadius" min="2" max="24" step="0.5" value="14"></div>
+<label class="chk"><input type="checkbox" id="chkCurve" checked> 計入地球曲率</label>
+<div class="ctl"><label>大氣折射係數 k<b id="valK">0.13</b></label>
+<input type="range" id="rngK" min="0" max="0.5" step="0.01" value="0.13"></div>
+<div class="row">
+<label for="seedInput">地形種子</label>
+<input type="number" id="seedInput" value="42" step="1">
+<button id="btnTerrain" type="button">重新產生地形</button>
+</div>
+</div>
+<div class="card" style="margin-top:14px">
+<h2>地平線剖面（觀測點 A）</h2>
+<canvas id="profile" width="768" height="300" aria-label="地平線剖面圖"></canvas>
+<div class="ctl"><label>方位角（0°=正北，順時針）<b id="valAz">45°</b></label>
+<input type="range" id="rngAz" min="0" max="359" step="1" value="45"></div>
+<p class="hint">綠色段為該方位上視線可達的地表，灰色段被前方地形遮蔽；虛線為觀測點眼睛高度的水平線。</p>
+</div>
+<div class="card notes" style="margin-top:14px">
+<h2>方法與近似說明</h2>
+<ul>
+<li>地形：以種子亂數產生的分形噪聲加高斯山峰合成（標示為「合成地形」），高程約 0–1,000 m，非任何真實地區的 DEM。</li>
+<li>視線判定：對半徑內每一格，沿觀測點至目標格的直線以半格步距取樣（雙線性內插高程），任一取樣點高於視線即判定遮蔽。</li>
+<li>曲率修正：距離 d 處地表視高程下降 (1−k)·d²/(2R)，R = 6,371 km，k 為折射係數（典型值約 0.13）。</li>
+<li>未計入植被、建築物、天氣能見度與地形取樣誤差；結果為教學用近似，不可作測量或導航依據。</li>
+</ul>
+</div>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途，所有地形資料皆為程式合成、計算為近似模型，僅供學習視域分析概念之用，不構成測量、工程、導航或任何專業建議。使用者應自行承擔使用本網站資訊的風險。</p>
+</footer>
+<script>
+"use strict";
+/* ================= 純函數核心（可測試） ================= */
+var EARTH_R = 6371000; /* 地球半徑 m */
+
+function mulberry32(seed){
+  var a = seed >>> 0;
+  return function(){
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    var t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* 合成 DEM：分形值噪聲 + 高斯山峰。data 為 Float32Array，row-major，單位 m */
+function makeDEM(seed, size, cell){
+  size = size || 128; cell = cell || 250;
+  var rng = mulberry32(seed == null ? 42 : seed);
+  var data = new Float32Array(size * size);
+  var octaves = [4, 8, 16, 32, 64], weights = [0.42, 0.26, 0.16, 0.10, 0.06];
+  var o, x, y;
+  for (o = 0; o < octaves.length; o++){
+    var f = octaves[o], lat = new Float32Array((f + 1) * (f + 1)), i;
+    for (i = 0; i < lat.length; i++) lat[i] = rng();
+    for (y = 0; y < size; y++){
+      var gy = y / (size - 1) * f, y0 = Math.min(f - 1, Math.floor(gy)), fy = gy - y0;
+      var sy = fy * fy * (3 - 2 * fy);
+      for (x = 0; x < size; x++){
+        var gx = x / (size - 1) * f, x0 = Math.min(f - 1, Math.floor(gx)), fx = gx - x0;
+        var sx = fx * fx * (3 - 2 * fx);
+        var v00 = lat[y0 * (f + 1) + x0],     v10 = lat[y0 * (f + 1) + x0 + 1];
+        var v01 = lat[(y0 + 1) * (f + 1) + x0], v11 = lat[(y0 + 1) * (f + 1) + x0 + 1];
+        var v = (v00 * (1 - sx) + v10 * sx) * (1 - sy) + (v01 * (1 - sx) + v11 * sx) * sy;
+        data[y * size + x] += v * weights[o];
+      }
+    }
+  }
+  /* 正規化後拉高地勢，再疊加山峰 */
+  var mn = Infinity, mx = -Infinity, j;
+  for (j = 0; j < data.length; j++){ if (data[j] < mn) mn = data[j]; if (data[j] > mx) mx = data[j]; }
+  for (j = 0; j < data.length; j++){
+    var n = (data[j] - mn) / (mx - mn || 1);
+    data[j] = Math.pow(n, 1.35) * 720;
+  }
+  var peaks = 6, p;
+  for (p = 0; p < peaks; p++){
+    var px = rng() * (size - 1), py = rng() * (size - 1);
+    var amp = 140 + rng() * 260, sig = 5 + rng() * 9;
+    var r = Math.ceil(sig * 3);
+    for (y = Math.max(0, Math.floor(py - r)); y <= Math.min(size - 1, Math.ceil(py + r)); y++){
+      for (x = Math.max(0, Math.floor(px - r)); x <= Math.min(size - 1, Math.ceil(px + r)); x++){
+        var dx = x - px, dy = y - py;
+        data[y * size + x] += amp * Math.exp(-(dx * dx + dy * dy) / (2 * sig * sig));
+      }
+    }
+  }
+  return finishDEM(size, cell, data);
+}
+function finishDEM(size, cell, data){
+  var mn = Infinity, mx = -Infinity;
+  for (var i = 0; i < data.length; i++){ if (data[i] < mn) mn = data[i]; if (data[i] > mx) mx = data[i]; }
+  return { size: size, cell: cell, data: data, min: mn, max: mx };
+}
+function makeDEMFromFn(size, cell, fn){
+  var data = new Float32Array(size * size);
+  for (var y = 0; y < size; y++) for (var x = 0; x < size; x++) data[y * size + x] = fn(x, y);
+  return finishDEM(size, cell, data);
+}
+/* 雙線性內插取樣（座標為格單位，可為小數） */
+function sampleDEM(dem, x, y){
+  var s = dem.size;
+  x = Math.min(s - 1, Math.max(0, x)); y = Math.min(s - 1, Math.max(0, y));
+  var x0 = Math.floor(x), y0 = Math.floor(y);
+  var x1 = Math.min(s - 1, x0 + 1), y1 = Math.min(s - 1, y0 + 1);
+  var fx = x - x0, fy = y - y0, d = dem.data;
+  return (d[y0 * s + x0] * (1 - fx) + d[y0 * s + x1] * fx) * (1 - fy)
+       + (d[y1 * s + x0] * (1 - fx) + d[y1 * s + x1] * fx) * fy;
+}
+/* 地球曲率造成的視高程下降（m）：(1-k)d²/(2R) */
+function curvatureDrop(distM, k){
+  return (1 - (k == null ? 0.13 : k)) * distM * distM / (2 * EARTH_R);
+}
+function normOpts(opts){
+  opts = opts || {};
+  return {
+    obsH: opts.obsH == null ? 2 : opts.obsH,
+    tgtH: opts.tgtH == null ? 0 : opts.tgtH,
+    maxR: opts.maxR == null ? Infinity : opts.maxR,   /* m */
+    curvature: !!opts.curvature,
+    k: opts.k == null ? 0.13 : opts.k
+  };
+}
+/* 單條視線：觀測點 (ox,oy) 能否看見目標格 (tx,ty) 頂端（格座標） */
+function losVisible(dem, ox, oy, tx, ty, opts){
+  var o = normOpts(opts);
+  var dx = tx - ox, dy = ty - oy;
+  var distCells = Math.hypot(dx, dy), distM = distCells * dem.cell;
+  if (distM > o.maxR) return false;
+  if (distCells < 1e-9) return true;
+  var eye = sampleDEM(dem, ox, oy) + o.obsH;
+  var tgtTop = sampleDEM(dem, tx, ty) + o.tgtH
+             - (o.curvature ? curvatureDrop(distM, o.k) : 0);
+  var steps = Math.max(1, Math.ceil(distCells / 0.5));
+  for (var i = 1; i < steps; i++){
+    var t = i / steps;
+    var terr = sampleDEM(dem, ox + dx * t, oy + dy * t)
+             - (o.curvature ? curvatureDrop(distM * t, o.k) : 0);
+    var line = eye + (tgtTop - eye) * t;
+    if (terr > line + 1e-9) return false;
+  }
+  return true;
+}
+/* 全圖視域：回傳 visible(Uint8Array)、半徑內格數 within、可見格數 count、比例 pct、面積 km² */
+function computeViewshed(dem, ox, oy, opts){
+  var o = normOpts(opts), s = dem.size;
+  var visible = new Uint8Array(s * s), within = 0, count = 0;
+  for (var y = 0; y < s; y++){
+    for (var x = 0; x < s; x++){
+      var dM = Math.hypot(x - ox, y - oy) * dem.cell;
+      if (dM > o.maxR) continue;
+      within++;
+      if (losVisible(dem, ox, oy, x, y, o)){ visible[y * s + x] = 1; count++; }
+    }
+  }
+  return {
+    visible: visible, within: within, count: count,
+    pct: within ? count / within * 100 : 0,
+    areaKm2: count * dem.cell * dem.cell / 1e6
+  };
+}
+/* 雙視域聯集／交集 */
+function combineViewsheds(a, b, mode){
+  var out = new Uint8Array(a.length), count = 0;
+  for (var i = 0; i < a.length; i++){
+    out[i] = mode === "intersection" ? (a[i] & b[i]) : (a[i] | b[i]);
+    if (out[i]) count++;
+  }
+  return { visible: out, count: count };
+}
+/* 地平線剖面：沿方位角（0=北，順時針）取樣，回傳 [{dist(m), elev(m), angle(deg), visible}] */
+function horizonProfile(dem, ox, oy, azimuthDeg, opts){
+  var o = normOpts(opts);
+  var az = azimuthDeg * Math.PI / 180;
+  var ux = Math.sin(az), uy = -Math.cos(az);   /* 格座標方向 */
+  var eye = sampleDEM(dem, ox, oy) + o.obsH;
+  var out = [], maxAngle = -Infinity;
+  var stepCells = 0.5, maxSteps = Math.ceil(dem.size * 1.5 / stepCells);
+  for (var i = 1; i <= maxSteps; i++){
+    var dc = i * stepCells, x = ox + ux * dc, y = oy + uy * dc;
+    if (x < 0 || y < 0 || x > dem.size - 1 || y > dem.size - 1) break;
+    var distM = dc * dem.cell;
+    if (distM > o.maxR) break;
+    var elev = sampleDEM(dem, x, y);
+    var eff = elev - (o.curvature ? curvatureDrop(distM, o.k) : 0);
+    var angTop = Math.atan2(eff + o.tgtH - eye, distM);
+    var angSurf = Math.atan2(eff - eye, distM);
+    out.push({ dist: distM, elev: elev, angle: angSurf * 180 / Math.PI,
+               visible: angTop >= maxAngle - 1e-12 });
+    if (angSurf > maxAngle) maxAngle = angSurf;
+  }
+  return out;
+}
+/* 山影（hillshade）：回傳 0..1 的 Float32Array；azimuthDeg 太陽方位（0=北），altitudeDeg 太陽高度角 */
+function hillshade(dem, azimuthDeg, altitudeDeg){
+  var s = dem.size, out = new Float32Array(s * s);
+  var zen = (90 - (altitudeDeg == null ? 45 : altitudeDeg)) * Math.PI / 180;
+  var azm = (azimuthDeg == null ? 315 : azimuthDeg) * Math.PI / 180;
+  for (var y = 0; y < s; y++){
+    for (var x = 0; x < s; x++){
+      var xl = Math.max(0, x - 1), xr = Math.min(s - 1, x + 1);
+      var yu = Math.max(0, y - 1), yd = Math.min(s - 1, y + 1);
+      var dzdx = (dem.data[y * s + xr] - dem.data[y * s + xl]) / ((xr - xl) * dem.cell);
+      var dzdy = (dem.data[yd * s + x] - dem.data[yu * s + x]) / ((yd - yu) * dem.cell);
+      /* y 向南遞增，故向北梯度為 -dzdy；aspect 為坡面朝向（0=北，順時針） */
+      var slope = Math.atan(Math.hypot(dzdx, dzdy));
+      var aspect = Math.atan2(-dzdx, dzdy); /* 下坡朝向方位角 */
+      var v = Math.cos(zen) * Math.cos(slope)
+            + Math.sin(zen) * Math.sin(slope) * Math.cos(azm - aspect);
+      out[y * s + x] = Math.min(1, Math.max(0, v));
+    }
+  }
+  return out;
+}
+/* ================= UI ================= */
+var SIZE = 128, CELL = 250;
+var state = {
+  seed: 42,
+  dem: makeDEM(42, SIZE, CELL),
+  obsA: { x: 44, y: 64 }, obsB: { x: 90, y: 44 },
+  active: "A", useB: false,
+  obsH: 15, tgtH: 2, radiusKm: 14, curvature: true, k: 0.13, azimuth: 45,
+  resultA: null, resultB: null, union: null, inter: null, profile: []
+};
+function $(id){ return document.getElementById(id); }
+function ctxOf(canvas){
+  if (!canvas || !canvas.getContext) return null;
+  try { return canvas.getContext("2d"); } catch (e) { return null; }
+}
+function currentOpts(){
+  return { obsH: state.obsH, tgtH: state.tgtH, maxR: state.radiusKm * 1000,
+           curvature: state.curvature, k: state.k };
+}
+/* 高程色階：低地綠 → 丘陵黃褐 → 高山棕白 */
+var RAMP = [[0,[74,110,62]],[0.25,[110,140,74]],[0.45,[168,156,96]],
+            [0.65,[150,116,80]],[0.85,[128,104,92]],[1,[238,238,240]]];
+function rampColor(t){
+  t = Math.min(1, Math.max(0, t));
+  for (var i = 1; i < RAMP.length; i++){
+    if (t <= RAMP[i][0]){
+      var a = RAMP[i - 1], b = RAMP[i], f = (t - a[0]) / (b[0] - a[0] || 1);
+      return [a[1][0] + (b[1][0] - a[1][0]) * f,
+              a[1][1] + (b[1][1] - a[1][1]) * f,
+              a[1][2] + (b[1][2] - a[1][2]) * f];
+    }
+  }
+  return RAMP[RAMP.length - 1][1];
+}
+function blend(c, target, f){
+  return [c[0] + (target[0] - c[0]) * f, c[1] + (target[1] - c[1]) * f,
+          c[2] + (target[2] - c[2]) * f];
+}
+var offCanvas = null;
+function renderMap(){
+  var canvas = $("map"), ctx = ctxOf(canvas);
+  if (!ctx || !state.resultA) return;
+  var s = SIZE, dem = state.dem;
+  if (!offCanvas){
+    offCanvas = document.createElement("canvas");
+    offCanvas.width = s; offCanvas.height = s;
+  }
+  var octx = ctxOf(offCanvas);
+  if (!octx || !octx.createImageData) return;
+  var img = octx.createImageData(s, s), px = img.data;
+  var hs = hillshade(dem, 315, 45);
+  var visA = state.resultA.visible;
+  var visB = state.useB && state.resultB ? state.resultB.visible : null;
+  var maxR = state.radiusKm * 1000;
+  for (var y = 0; y < s; y++){
+    for (var x = 0; x < s; x++){
+      var i = y * s + x;
+      var c = rampColor((dem.data[i] - dem.min) / (dem.max - dem.min || 1));
+      var shade = 0.45 + 0.75 * hs[i];
+      c = [c[0] * shade, c[1] * shade, c[2] * shade];
+      var dA = Math.hypot(x - state.obsA.x, y - state.obsA.y) * CELL;
+      var dB = Math.hypot(x - state.obsB.x, y - state.obsB.y) * CELL;
+      var inRange = dA <= maxR || (visB && dB <= maxR);
+      if (!inRange){
+        var g = (c[0] + c[1] + c[2]) / 3;
+        c = [g * 0.55, g * 0.6, g * 0.68];
+      } else if (visA[i] && visB && visB[i]) c = blend(c, [255, 225, 77], 0.62);
+      else if (visA[i]) c = blend(c, [55, 214, 122], 0.55);
+      else if (visB && visB[i]) c = blend(c, [77, 178, 255], 0.55);
+      else c = [c[0] * 0.72, c[1] * 0.72, c[2] * 0.72];
+      var o = i * 4;
+      px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(offCanvas, 0, 0, canvas.width, canvas.height);
+  var pxPerCell = canvas.width / s;
+  /* 方位角射線（A） */
+  var az = state.azimuth * Math.PI / 180;
+  ctx.strokeStyle = "rgba(255,255,255,0.75)"; ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 5]); ctx.beginPath();
+  ctx.moveTo((state.obsA.x + 0.5) * pxPerCell, (state.obsA.y + 0.5) * pxPerCell);
+  ctx.lineTo((state.obsA.x + 0.5 + Math.sin(az) * state.radiusKm * 1000 / CELL) * pxPerCell,
+             (state.obsA.y + 0.5 - Math.cos(az) * state.radiusKm * 1000 / CELL) * pxPerCell);
+  ctx.stroke(); ctx.setLineDash([]);
+  drawObserver(ctx, state.obsA, "#37d67a", "A", pxPerCell);
+  if (state.useB) drawObserver(ctx, state.obsB, "#4db2ff", "B", pxPerCell);
+  /* 指北針與比例尺 */
+  ctx.fillStyle = "rgba(10,17,25,0.65)";
+  ctx.fillRect(canvas.width - 52, 10, 42, 58);
+  ctx.fillStyle = "#fff"; ctx.font = "bold 15px system-ui"; ctx.textAlign = "center";
+  ctx.fillText("N", canvas.width - 31, 30);
+  ctx.beginPath();
+  ctx.moveTo(canvas.width - 31, 36); ctx.lineTo(canvas.width - 38, 58);
+  ctx.lineTo(canvas.width - 24, 58); ctx.closePath(); ctx.fill();
+  var barM = 5000, barPx = barM / CELL * pxPerCell;
+  ctx.fillRect(14, canvas.height - 26, barPx, 5);
+  ctx.textAlign = "left"; ctx.font = "12px system-ui";
+  ctx.fillText("5 km", 14, canvas.height - 32);
+}
+function drawObserver(ctx, obs, color, label, pxPerCell){
+  var cx = (obs.x + 0.5) * pxPerCell, cy = (obs.y + 0.5) * pxPerCell;
+  ctx.strokeStyle = color; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(cx, cy, 11, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 16, cy); ctx.lineTo(cx + 16, cy);
+  ctx.moveTo(cx, cy - 16); ctx.lineTo(cx, cy + 16); ctx.stroke();
+  ctx.fillStyle = color; ctx.font = "bold 15px system-ui"; ctx.textAlign = "left";
+  ctx.fillText(label, cx + 14, cy - 12);
+}
+function renderProfile(){
+  var canvas = $("profile"), ctx = ctxOf(canvas);
+  if (!ctx) return;
+  var prof = state.profile, W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#0a1119"; ctx.fillRect(0, 0, W, H);
+  if (!prof.length){
+    ctx.fillStyle = "#9db4c6"; ctx.font = "14px system-ui";
+    ctx.fillText("此方位無資料（已超出地圖）", 16, 30);
+    return;
+  }
+  var eye = sampleDEM(state.dem, state.obsA.x, state.obsA.y) + state.obsH;
+  var maxD = prof[prof.length - 1].dist;
+  var lo = Math.min(state.dem.min, eye) - 40, hi = Math.max(state.dem.max, eye) + 40;
+  var padL = 52, padR = 14, padT = 16, padB = 34;
+  function X(d){ return padL + d / (maxD || 1) * (W - padL - padR); }
+  function Y(e){ return padT + (hi - e) / (hi - lo || 1) * (H - padT - padB); }
+  /* 眼睛水平線 */
+  ctx.strokeStyle = "rgba(255,184,77,0.8)"; ctx.setLineDash([5, 5]); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, Y(eye)); ctx.lineTo(W - padR, Y(eye)); ctx.stroke();
+  ctx.setLineDash([]);
+  /* 地形剖面：可見綠、遮蔽灰，逐段繪製並填色 */
+  for (var i = 0; i < prof.length; i++){
+    var p = prof[i], x0 = i === 0 ? padL : X(prof[i - 1].dist), x1 = X(p.dist);
+    ctx.fillStyle = p.visible ? "rgba(55,214,122,0.85)" : "rgba(110,125,140,0.75)";
+    ctx.fillRect(x0, Y(p.elev), Math.max(1, x1 - x0), H - padB - Y(p.elev));
+  }
+  ctx.fillStyle = "#ffb84d";
+  ctx.beginPath(); ctx.arc(padL, Y(eye), 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#9db4c6"; ctx.font = "12px system-ui"; ctx.textAlign = "left";
+  ctx.fillText(Math.round(hi) + " m", 6, Y(hi) + 4);
+  ctx.fillText(Math.round(lo) + " m", 6, Y(lo) + 4);
+  ctx.fillText("0", padL - 3, H - 14);
+  ctx.textAlign = "right";
+  ctx.fillText((maxD / 1000).toFixed(1) + " km", W - padR, H - 14);
+  ctx.textAlign = "left"; ctx.fillStyle = "#e8f0f6";
+  ctx.fillText("方位 " + state.azimuth + "°", padL + 8, 22);
+}
+function recompute(){
+  var opts = currentOpts();
+  state.resultA = computeViewshed(state.dem, state.obsA.x, state.obsA.y, opts);
+  state.resultB = state.useB
+    ? computeViewshed(state.dem, state.obsB.x, state.obsB.y, opts) : null;
+  state.union = state.resultB
+    ? combineViewsheds(state.resultA.visible, state.resultB.visible, "union") : null;
+  state.inter = state.resultB
+    ? combineViewsheds(state.resultA.visible, state.resultB.visible, "intersection") : null;
+  state.profile = horizonProfile(state.dem, state.obsA.x, state.obsA.y, state.azimuth, opts);
+  var r = state.resultA;
+  $("stPct").textContent = r.pct.toFixed(1) + " %";
+  $("stArea").innerHTML = r.areaKm2.toFixed(1) + " <small>km²</small>";
+  $("stObsElev").innerHTML =
+    Math.round(sampleDEM(state.dem, state.obsA.x, state.obsA.y)) + " <small>m</small>";
+  if (state.union){
+    var cellKm2 = CELL * CELL / 1e6;
+    $("stUnion").innerHTML = (state.union.count * cellKm2).toFixed(1) + " / "
+      + (state.inter.count * cellKm2).toFixed(1) + " <small>km²</small>";
+  } else {
+    $("stUnion").textContent = "—（未啟用 B）";
+  }
+  renderMap(); renderProfile();
+}
+function syncLabels(){
+  $("valObsH").textContent = state.obsH + " m";
+  $("valTgtH").textContent = state.tgtH + " m";
+  $("valRadius").textContent = state.radiusKm + " km";
+  $("valK").textContent = Number(state.k).toFixed(2);
+  $("valAz").textContent = state.azimuth + "°";
+}
+function setActive(which){
+  state.active = which;
+  if (which === "B" && !state.useB){ state.useB = true; $("chkB").checked = true; recompute(); }
+  $("btnObsA").classList.toggle("on", which === "A");
+  $("btnObsB").classList.toggle("on", which === "B");
+}
+function canvasToCell(canvas, clientX, clientY){
+  var rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
+  var w = (rect && rect.width) || canvas.width || 1;
+  var h = (rect && rect.height) || canvas.height || 1;
+  var left = rect ? rect.left : 0, top = rect ? rect.top : 0;
+  return {
+    x: Math.min(SIZE - 1, Math.max(0, Math.floor((clientX - left) / w * SIZE))),
+    y: Math.min(SIZE - 1, Math.max(0, Math.floor((clientY - top) / h * SIZE)))
+  };
+}
+function placeObserver(cell){
+  if (state.active === "B") state.obsB = cell; else state.obsA = cell;
+  recompute();
+}
+function bindUI(){
+  var map = $("map"), dragging = false, lastMove = 0;
+  map.addEventListener("pointerdown", function(e){
+    dragging = true; placeObserver(canvasToCell(map, e.clientX, e.clientY));
+  });
+  map.addEventListener("pointermove", function(e){
+    if (!dragging) return;
+    var now = Date.now();
+    if (now - lastMove < 40) return;
+    lastMove = now; placeObserver(canvasToCell(map, e.clientX, e.clientY));
+  });
+  map.addEventListener("pointerup", function(){ dragging = false; });
+  map.addEventListener("pointerleave", function(){ dragging = false; });
+  $("btnObsA").addEventListener("click", function(){ setActive("A"); });
+  $("btnObsB").addEventListener("click", function(){ setActive("B"); });
+  $("chkB").addEventListener("change", function(e){
+    state.useB = !!e.target.checked; recompute();
+  });
+  $("chkCurve").addEventListener("change", function(e){
+    state.curvature = !!e.target.checked; recompute();
+  });
+  function slider(id, key, parse){
+    $(id).addEventListener("input", function(e){
+      state[key] = parse(e.target.value); syncLabels(); recompute();
+    });
+  }
+  slider("rngObsH", "obsH", Number);
+  slider("rngTgtH", "tgtH", Number);
+  slider("rngRadius", "radiusKm", Number);
+  slider("rngK", "k", Number);
+  slider("rngAz", "azimuth", Number);
+  $("btnTerrain").addEventListener("click", function(){
+    var seed = parseInt($("seedInput").value, 10);
+    if (!isFinite(seed)) seed = 42;
+    state.seed = seed;
+    state.dem = makeDEM(seed, SIZE, CELL);
+    $("status").textContent = "已以種子 " + seed + " 重新產生合成地形（高程 "
+      + Math.round(state.dem.min) + "–" + Math.round(state.dem.max) + " m）。";
+    recompute();
+  });
+}
+bindUI();
+syncLabels();
+recompute();
+
+window.__app = {
+  EARTH_R: EARTH_R, SIZE: SIZE, CELL: CELL,
+  mulberry32: mulberry32, makeDEM: makeDEM, makeDEMFromFn: makeDEMFromFn,
+  sampleDEM: sampleDEM, curvatureDrop: curvatureDrop,
+  losVisible: losVisible, computeViewshed: computeViewshed,
+  combineViewsheds: combineViewsheds, horizonProfile: horizonProfile,
+  hillshade: hillshade, canvasToCell: canvasToCell,
+  getState: function(){ return state; },
+  recompute: recompute
+};
+</script>
+</body>
+</html>
